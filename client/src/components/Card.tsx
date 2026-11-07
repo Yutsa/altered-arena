@@ -32,42 +32,64 @@ export function CardBack({ size, className }: { size: CardSize; className?: stri
 }
 
 // ---------------------------------------------------------------------------
-// The printed card, drawn as on BGA: the art, the faction frame of its type and rarity
-// (img/card/frames/<faction>.png, 6 x 8 frames), costs, statistics, name and texts on a
-// 324 x 450 card. Every length is a multiple of --u, 1/324 of the card width.
+// The printed card: the art, then a per-card frame PNG (img/card/frames/ALT_*.png),
+// costs, statistics, name and texts on a 324 x 450 card. Every length is a multiple
+// of --u, 1/324 of the card width. Positions match bga-altered modules/css/cards.scss.
+//
+// Frame files: ALT_{faction}_{rarity}_FRAME_{type}_T{1-4}.png
+//   faction  AX BR LY MU OR YZ (Ordis is OR in assets, OD in the catalog)
+//   rarity   C R E U — exalted files insert EXALTED_ before the type
+//   type     CHARACTER PERMANENT SPELL TOKEN; feats use PROWESS (T1/T2 only)
+//   T1 small text + support, T2 big text + support, T3 no support, T4 big box no support
 // ---------------------------------------------------------------------------
 
 type FrameType = 'hero' | 'token' | 'character' | 'spell' | 'permanent' | 'gear';
 const RARITY: Record<CardDef['rarity'], number> = { common: 0, rare: 1, unique: 2, exalted: 3 };
+const RARITY_CODE: Record<CardDef['rarity'], string> = { common: 'C', rare: 'R', unique: 'U', exalted: 'E' };
 
-/** Position of each frame in the sprite, by frame type, rarity, "support" (has a support ability) and size (2: bigger text box) */
-const FRAMES: Record<string, string> = {
-  hero: '0% 28.57%',
-  token: '20% 28.57%',
-  'character-0-0-1': '40% 0%', 'character-0-0-2': '60% 0%', 'character-0-1-1': '0% 0%', 'character-0-1-2': '20% 0%',
-  'character-1-0-1': '80% 28.57%', 'character-1-0-2': '100% 28.57%', 'character-1-1-1': '40% 28.57%', 'character-1-1-2': '60% 28.57%',
-  'character-2-0-1': '80% 57.14%', 'character-2-0-2': '100% 57.14%', 'character-2-1-1': '40% 57.14%', 'character-2-1-2': '60% 57.14%',
-  'character-3-0-1': '80% 85.71%', 'character-3-0-2': '100% 85.71%', 'character-3-1-1': '40% 85.71%', 'character-3-1-2': '60% 85.71%',
-  'spell-0-0-1': '80% 14.28%', 'spell-0-0-2': '100% 14.28%', 'spell-0-1-1': '40% 14.28%', 'spell-0-1-2': '60% 14.28%',
-  'spell-1-0-1': '0% 57.14%', 'spell-1-0-2': '20% 57.14%', 'spell-1-1-1': '80% 42.85%', 'spell-1-1-2': '100% 42.85%',
-  'permanent-0-0-1': '0% 14.28%', 'permanent-0-0-2': '20% 14.28%', 'permanent-0-1-1': '80% 0%', 'permanent-0-1-2': '100% 0%',
-  'permanent-1-0-1': '40% 42.85%', 'permanent-1-0-2': '60% 42.85%', 'permanent-1-1-1': '0% 42.85%', 'permanent-1-1-2': '20% 42.85%',
-  'permanent-3-1-1': '80% 100%', 'permanent-3-1-2': '100% 100%',
-  'feat-0-1-1': '0% 100%', 'feat-0-1-2': '20% 100%', 'feat-1-1-1': '40% 100%', 'feat-1-1-2': '60% 100%',
-  'feat-3-1-1': '80% 100%', 'feat-3-1-2': '100% 100%',
-  'gear-0-0-1': '40% 71.43%', 'gear-0-0-2': '60% 71.43%', 'gear-0-1-1': '0% 71.43%', 'gear-0-1-2': '20% 71.43%',
-  'gear-1-0-1': '0% 85.71%', 'gear-1-0-2': '20% 85.71%', 'gear-1-1-1': '80% 71.43%', 'gear-1-1-2': '100% 71.43%',
-};
+function frameFaction(faction: CardDef['faction']): string {
+  if (faction === 'OD') return 'OR';
+  if (faction === 'NE') return 'NEUTRE';
+  return faction;
+}
 
-function framePosition(type: FrameType, feat: boolean, rarity: number, support: boolean, size: number): string {
-  if (type === 'hero' || type === 'token') return FRAMES[type];
-  const kind = feat ? 'feat' : type;
-  // Rarities without a frame of their own (unique spells...) use the rare one, then the common one
-  for (const r of [rarity, 1, 0]) {
-    const f = FRAMES[`${kind}-${r}-${support ? 1 : 0}-${size}`] ?? FRAMES[`${type}-${r}-${support ? 1 : 0}-${size}`];
-    if (f) return f;
+/** T1 support+small, T2 support+big, T3 no support, T4 no support + bigger box. */
+function frameTier(support: boolean, size: number): 1 | 2 | 3 | 4 {
+  if (support) return size === 2 ? 2 : 1;
+  return size === 2 ? 4 : 3;
+}
+
+function frameFile(def: CardDef, type: FrameType, feat: boolean, support: boolean, size: number, tokenHasCost: boolean): string {
+  const fac = frameFaction(def.faction);
+  const rarity = RARITY_CODE[def.rarity] ?? 'C';
+  const tier = frameTier(support, size);
+
+  if (type === 'hero') return `ALT_${fac === 'NEUTRE' ? 'NE' : fac}_FRAME_HERO`;
+
+  if (type === 'token') {
+    const t = size === 2 ? 3 : 0;
+    if (tokenHasCost && fac !== 'NEUTRE') return `ALT_${fac}_C_FRAME_TOKEN_RECALL_T${t}`;
+    return `ALT_${fac}_FRAME_TOKEN_T${t}`;
   }
-  return FRAMES[`${type}-0-${support ? 1 : 0}-${size}`] ?? '0% 0%';
+
+  if (def.type === 'token' && (type === 'permanent' || type === 'gear')) {
+    return `ALT_${def.faction === 'NE' ? 'NE' : fac}_FRAME_TOKEN-PERMANENT`;
+  }
+
+  if (feat) {
+    const pTier: 1 | 2 = size === 2 ? 2 : 1;
+    const r = rarity === 'U' ? 'R' : rarity;
+    if (r === 'R') return `ALT_${fac}_FRAME_PROWESS_R_F${fac}_T${pTier}`;
+    return `ALT_${fac}_FRAME_PROWESS_${r}_T${pTier}`;
+  }
+
+  const kind = type === 'gear' ? 'PERMANENT' : type.toUpperCase();
+  let r = rarity;
+  // Unique files exist only for characters; exalted permanents only for AX and Ordis
+  if (r === 'U' && kind !== 'CHARACTER') r = 'R';
+  if (r === 'E' && kind === 'PERMANENT' && fac !== 'AX' && fac !== 'OR') r = 'R';
+  if (r === 'E') return `ALT_${fac}_E_FRAME_EXALTED_${kind}_T${tier}`;
+  return `ALT_${fac}_${r}_FRAME_${kind}_T${tier}`;
 }
 
 function frameType(def: CardDef, token: boolean): FrameType {
@@ -79,7 +101,7 @@ function frameType(def: CardDef, token: boolean): FrameType {
 }
 
 /** Set icon of the footer, from the set of the art */
-const SETS: Record<string, string> = { CORE: 'core', COREKS: 'ks2', ALIZE: 'tbf', BISE: 'wfm', CYCLONE: 'so', EOLE: 'roc' };
+const SETS: Record<string, string> = { CORE: 'core', COREKS: 'ks2', ALIZE: 'tbf', BISE: 'wfm', CYCLONE: 'so', EOLE: 'roc', FUGUE: 'nej' };
 const setIcon = (asset: string) => SETS[/^ALT_([A-Z]+)_/.exec(asset)?.[1] ?? ''] ?? 'core';
 
 /** The flavor text, only when there is room for it (BGA getFlavorTextIfFitting) */
@@ -147,11 +169,7 @@ function useAutofit(root: RefObject<HTMLDivElement | null>, key: string, canGrow
   return fit?.key === key ? fit : null;
 }
 
-/**
- * `deltas` (zoomed cards): the printed statistics stay as printed, their change (boosts...) shown
- * beside them, as on BGA; on smaller cards the statistic itself changes, coloured.
- */
-function Printed({ def, card, token, deltas }: { def: CardDef; card?: CardView; token: boolean; deltas: boolean }) {
+function Printed({ def, card, token }: { def: CardDef; card?: CardView; token: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(1);
   const key = `${def.ref}:${def.name}`;
@@ -165,7 +183,10 @@ function Printed({ def, card, token, deltas }: { def: CardDef; card?: CardView; 
   const rarity = RARITY[def.rarity] ?? 0;
   const support = !!def.support;
   const feat = def.subtypes.includes('feat');
-  const hasCosts = type !== 'hero' && type !== 'token' && !token && def.costHand !== undefined;
+  // NEJ signature companions are tokens with a Reserve cost; still show cost chrome for those.
+  const hasCosts =
+    type !== 'hero' &&
+    ((type !== 'token' && !token && def.costHand !== undefined) || ((type === 'token' || token) && def.costReserve !== undefined));
   const hasStats = type === 'character' || type === 'token';
   const sizes = statSizes(def);
   const flavor = flavorIfFitting(def, token);
@@ -183,7 +204,7 @@ function Printed({ def, card, token, deltas }: { def: CardDef; card?: CardView; 
     >
       <div
         className="fc-frame"
-        style={{ backgroundImage: `url(/img/card/frames/${def.faction}.png)`, backgroundPosition: framePosition(type, feat, rarity, support, size) }}
+        style={{ backgroundImage: `url(/img/card/frames/${frameFile(def, type, feat, support, size, (type === 'token' || token) && def.costReserve !== undefined)}.png)` }}
       />
       {hasCosts && (
         <>
@@ -197,13 +218,6 @@ function Printed({ def, card, token, deltas }: { def: CardDef; card?: CardView; 
         BIOMES.map((b) => {
           const base = def[b] ?? 0;
           const cur = card?.stats?.[b] ?? base;
-          if (deltas)
-            return (
-              <span key={b} className={`fc-stat fc-${b}`} data-size={sizes[b]}>
-                {base}
-                {cur !== base && <span className={`fc-delta ${cmp(cur, base)}`}>{cur > base ? `+${cur - base}` : `−${base - cur}`}</span>}
-              </span>
-            );
           return (
             <span key={b} className={`fc-stat fc-${b} ${cmp(cur, base)}`} data-size={sizes[b]}>
               {cur}
@@ -250,8 +264,6 @@ export const Card = memo(function Card({ def, card, size, extraCost, className }
   const token = def.type === 'token' || !!card?.token;
   const statuses = card?.statuses ?? [];
   const counters = Object.entries(card?.counters ?? {}).filter(([, n]) => n > 0);
-  // Zoomed: the boosts are told beside the statistics (+1) and in the notes next to the card
-  const boostBadge = (card?.boosts ?? 0) > 0 && size !== 'zoom';
   return (
     <div
       className={['card', `card-${size}`, `t-${def.type}`, token ? 'is-token' : '', card?.exhausted ? 'is-exhausted' : '', className ?? ''].join(' ')}
@@ -270,10 +282,10 @@ export const Card = memo(function Card({ def, card, size, extraCost, className }
           onError={() => setArtFailed(true)}
         />
       )}
-      <Printed def={def} card={card} token={token} deltas={size === 'zoom'} />
-      {(statuses.length > 0 || boostBadge || counters.length > 0) && (
+      <Printed def={def} card={card} token={token} />
+      {(statuses.length > 0 || (card?.boosts ?? 0) > 0 || counters.length > 0) && (
         <div className="card-badges">
-          {boostBadge && (
+          {(card?.boosts ?? 0) > 0 && (
             <span className="badge badge-boost">
               <img src="/img/icons/boost.png" alt="" />
               {card!.boosts}
